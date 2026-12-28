@@ -13,17 +13,9 @@ import tailwindcss from '@tailwindcss/vite'
  */
 const API_PROXY = {
   '/api': {
-    // Must match REMOTE_API_ORIGIN in src/services/api/client.ts: the Google
-    // popup opens that origin directly, while this proxy carries the exchange
-    // poll (/api/auth/google-response). If the two differ, the auth cookie set
-    // during the popup hop is presented to a different API and sign-in hangs.
-    // target: 'https://krushnas2.studybuddy.blitz.cloud',
-    target: 'https://krushnas.studybuddy.blitz.cloud/',
+    target: 'https://krushnas.studybuddy.prod.page',
     changeOrigin: true,
-    // The ASP.NET Core dev certificate is self-signed; Node rejects it with
-    // DEPTH_ZERO_SELF_SIGNED_CERT when secure is true, which makes every /api
-    // call fail with a proxy 500. Set this back to true for the hosted origin.
-    secure: false,
+    secure: true,
   },
 }
 

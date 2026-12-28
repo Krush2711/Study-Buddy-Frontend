@@ -10,11 +10,8 @@ import {
   Tag,
 } from 'lucide-react'
 import { knowledgeApi } from '../../services/api/knowledge'
-import type {
-  DetailedNotesDocument,
-  KnowledgeTimeline,
-  ShortNotesDocument,
-} from '../../services/api/types'
+import type { KnowledgeTimeline, ShortNotesDocument } from '../../services/api/types'
+import { NotesReader } from '../../components/notes/NotesReader'
 import { useAsync } from '../../hooks/useAsync'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { PageHeader } from '../../components/ui/Surface'
@@ -313,7 +310,7 @@ function NoteDetail({ documentId }: { documentId: string }) {
       />
 
       <div className="space-y-4">
-        {detailed ? <DetailedNotes note={detailed} /> : null}
+        {detailed ? <NotesReader note={detailed} /> : null}
         {short ? <ShortNotes note={short} /> : null}
       </div>
     </div>
@@ -326,46 +323,6 @@ function BackToNotes() {
       <ArrowLeft size={14} aria-hidden="true" />
       Back to notes
     </Link>
-  )
-}
-
-/* ---------------------------- Detailed notes --------------------------- */
-
-function DetailedNotes({ note }: { note: DetailedNotesDocument }) {
-  return (
-    <section className="card p-5 sm:p-6" aria-labelledby="detailed-notes-heading">
-      <div className="flex items-center gap-2">
-        <StickyNote size={16} className="text-[var(--brand)]" aria-hidden="true" />
-        <h2 id="detailed-notes-heading" className="text-[1.0625rem]">
-          Detailed notes
-        </h2>
-      </div>
-
-      <p className="mt-3 whitespace-pre-wrap text-[0.9375rem] leading-relaxed text-ink-2">
-        {note.overview}
-      </p>
-
-      {note.sections?.length ? (
-        <div className="mt-5 space-y-5">
-          {note.sections.map((section, index) => (
-            <div key={`${section.heading}-${index}`}>
-              <h3 className="text-[0.9375rem] font-semibold text-ink">{section.heading}</h3>
-              <p className="mt-1.5 whitespace-pre-wrap text-[0.875rem] leading-relaxed text-ink-2">
-                {section.content}
-              </p>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        <NoteList title="Important points" values={note.importantPoints} />
-        <NoteList title="Examples" values={note.examples} />
-        <NoteList title="Best practices" values={note.bestPractices} />
-        <NoteList title="Common mistakes" values={note.commonMistakes} />
-        <NoteList title="Revision tips" values={note.revisionTips} />
-      </div>
-    </section>
   )
 }
 

@@ -15,7 +15,8 @@ import type { ApiErrorShape, SessionUser } from './types'
  */
 export const REMOTE_API_ORIGIN = (
   // import.meta.env.VITE_API_ORIGIN ?? 'https://krushnas2.studybuddy.blitz.cloud'
-  import.meta.env.VITE_API_ORIGIN ?? 'https://krushnas.studybuddy.blitz.cloud/'
+  // import.meta.env.VITE_API_ORIGIN ?? 'https://krushnas.studybuddy.blitz.cloud/'
+  import.meta.env.VITE_API_ORIGIN ?? 'https://krushnas.studybuddy.prod.page'
 ).replace(/\/+$/, '')
 
 const API_BASE_URL =
@@ -23,7 +24,14 @@ const API_BASE_URL =
   (import.meta.env.DEV ? '/api' : `${REMOTE_API_ORIGIN}/api`)
 const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL ?? '/ai'
 const GOOGLE_AUTH_URL =
-  import.meta.env.VITE_GOOGLE_AUTH_URL ?? `${REMOTE_API_ORIGIN}/api/login-google`
+  import.meta.env.VITE_GOOGLE_AUTH_URL ??
+  // Whenever the SPA does not run on the API's own origin (local dev, or the
+  // API hosted separately from the SPA), tell the backend to hand the OAuth
+  // session back to this origin. The origin must be listed in the API's
+  // Frontend:AllowedOrigins — unlisted origins are ignored by the server.
+  (REMOTE_API_ORIGIN !== window.location.origin
+    ? `${REMOTE_API_ORIGIN}/api/login-google?frontend=${encodeURIComponent(window.location.origin)}`
+    : `${REMOTE_API_ORIGIN}/api/login-google`)
 /**
  * In development this exchange goes through the Vite proxy so the request is
  * same-origin: the local Kestrel instance registers no CORS policy for the

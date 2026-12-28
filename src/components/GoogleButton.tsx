@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Info, Loader2, X } from 'lucide-react'
 import { config } from '../services/api/client'
-import { authApi } from '../services/api/auth'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Button } from './ui/Button'
@@ -13,17 +12,24 @@ import { Modal } from './ui/Overlay'
  *
  * Flow:
  *  1. Open GET /api/login-google in a popup and let Google run its challenge.
- *  2. Google redirects the popup to /api/auth/google-response, which sets an
- *     auth cookie and returns the login payload as JSON.
- *  3. The opener polls the same endpoint with `credentials: 'include'` until the
- *     cookie exists, then adopts the returned token and closes the popup.
+ *  2. Google redirects the popup to /api/auth/google-response, which redirects
+ *     the browser on to this origin's /auth/callback route with the session in
+ *     the URL fragment.
+ *  3. The popup's callback page (AuthCallbackPage) adopts the session, posts it
+ *     back to this window and closes itself.
  *
- * The exchange is cross-origin, so the hosted API must allow this origin with
- * Access-Control-Allow-Credentials. If it does not, we say so instead of
- * pretending sign-in is unavailable for another reason.
+ * No cookies cross the windows: the handoff is a same-origin window message, so
+ * the flow works regardless of third-party cookie settings or CORS.
  */
-const POLL_INTERVAL_MS = 1200
-const POLL_TIMEOUT_MS = 3 * 60 * 1000
+const HANDOFF_TIMEOUT_MS = 3 * 60 * 1000
+
+interface AuthHandoffMessage {
+  source: 'studybuddy-auth'
+  status: 'success'
+  token: string
+  refreshToken?: string | null
+  user: { id: string; email: string; fullName?: string }
+}
 
 export function GoogleButton({ disabled }: { disabled?: boolean }) {
   const { adoptSession } = useAuth()
@@ -67,81 +73,91 @@ export function GoogleButton({ disabled }: { disabled?: boolean }) {
     }
     popupRef.current = popup
 
-    const startedAt = Date.now()
-    /** When the user closed the popup before a session appeared. */
-    let closedAt: number | null = null
+    let finished = false
+    let watchdog: number | null = null
+    const handleMessageRef = { current: (_event: MessageEvent) => {} }
 
-    const poll = async () => {
-      if (cancelledRef.current) return
-
-      try {
-        const session = await authApi.exchangeGoogle()
-        if (cancelledRef.current) return
-        adoptSession(
-          session.token,
-          {
-            id: session.id,
-            fullName: session.fullName,
-            email: session.email,
-          },
-          session.refreshToken,
-        )
-        toast.success('Signed in with Google', `Welcome, ${session.fullName}.`)
-        popup.close()
-        popupRef.current = null
-        setPending(false)
-        navigate('/app', { replace: true })
-        return
-      } catch (error) {
-        if (cancelledRef.current) return
-
-        const status = (error as { status?: number }).status
-        const isNotReady = status === 400 || status === 401 || status === 403
-
-        if (!isNotReady) {
-          // A network/CORS failure will not fix itself by polling.
-          setPending(false)
-          popup.close()
-          popupRef.current = null
-          toast.error(
-            'Google sign-in could not complete',
-            error instanceof Error ? error.message : 'The exchange request failed.',
-          )
-          return
-        }
-
-        if (Date.now() - startedAt > POLL_TIMEOUT_MS) {
-          setPending(false)
-          popup.close()
-          popupRef.current = null
-          toast.error(
-            'Google sign-in timed out',
-            'Finish signing in with Google, then try again.',
-          )
-          return
-        }
-
-        // A closed popup still gets a short grace period for the final poll,
-        // then we stop instead of polling a dead flow for minutes.
-        if (popup.closed) {
-          closedAt ??= Date.now()
-          if (Date.now() - closedAt > 4000) {
-            setPending(false)
-            popupRef.current = null
-            toast.error(
-              'Google sign-in was not completed',
-              'The Google window closed before a session was created. Try again.',
-            )
-            return
-          }
-        }
-
-        window.setTimeout(() => void poll(), POLL_INTERVAL_MS)
+    const cleanup = () => {
+      if (watchdog !== null) {
+        window.clearInterval(watchdog)
+        watchdog = null
       }
+      window.removeEventListener('message', handleMessageRef.current)
+      popupRef.current = null
     }
 
-    // First attempt waits until the popup has had time to reach Google.
-    window.setTimeout(() => void poll(), POLL_INTERVAL_MS)
+    const finish = (message: AuthHandoffMessage) => {
+      if (finished || cancelledRef.current) return
+      finished = true
+
+      cleanup()
+      popup.close()
+      adoptSession(
+        message.token,
+        {
+          id: message.user.id,
+          fullName: message.user.fullName ?? message.user.email.split('@')[0],
+          email: message.user.email,
+        },
+        message.refreshToken ?? undefined,
+      )
+      toast.success(
+        'Signed in with Google',
+        `Welcome, ${message.user.fullName ?? message.user.email}.`,
+      )
+      setPending(false)
+      navigate('/app', { replace: true })
+    }
+
+    // The popup posts its session back here from /auth/callback (same origin),
+    // so no cookie exchange is involved.
+    handleMessageRef.current = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      if (event.source !== popup) return
+
+      const data = event.data as AuthHandoffMessage | null
+      if (!data || data.source !== 'studybuddy-auth' || data.status !== 'success') {
+        return
+      }
+      finish(data)
+    }
+    window.addEventListener('message', handleMessageRef.current)
+
+    // Watchdog: give up if the handoff never arrives, and stop promptly once
+    // the user dismisses the popup without completing sign-in.
+    const startedAt = Date.now()
+    let closedAt: number | null = null
+    watchdog = window.setInterval(() => {
+      if (cancelledRef.current) {
+        cleanup()
+        return
+      }
+
+      if (popup.closed) {
+        closedAt ??= Date.now()
+        if (Date.now() - closedAt > 4000) {
+          finished = true
+          cleanup()
+          setPending(false)
+          toast.error(
+            'Google sign-in was not completed',
+            'The Google window closed before a session was created. Try again.',
+          )
+          return
+        }
+      }
+
+      if (Date.now() - startedAt > HANDOFF_TIMEOUT_MS) {
+        finished = true
+        cleanup()
+        popup.close()
+        setPending(false)
+        toast.error(
+          'Google sign-in timed out',
+          'Finish signing in with Google, then try again.',
+        )
+      }
+    }, 1000)
   }, [adoptSession, navigate, toast])
 
   return (

@@ -16,15 +16,12 @@ type State =
 /**
  * Landing route for the Google OAuth round trip.
  *
- * The backend half is not finished (see GoogleButton): GoogleResponse currently
- * returns LoginResponseDto as JSON instead of redirecting here. This page is the
- * contract the frontend expects — when the server redirects to
- *   /auth/callback#token=…&id=…&fullName=…&email=…
- * the session completes with no further changes.
- *
- * A token in a URL fragment is preferred over a query string because fragments
- * are not sent to servers or written to access logs. The value is read once, then
- * the fragment is stripped from the address bar.
+ * The backend completes the Google challenge at /api/auth/google-response and
+ * redirects the browser here with the session in the URL fragment:
+ *   /auth/callback#token=…&refreshToken=…&id=…&fullName=…&email=…
+ * A fragment is preferred over a query string because it is never sent to
+ * servers or written to access logs. The value is read once, then the fragment
+ * is stripped from the address bar.
  */
 export default function AuthCallbackPage() {
   useDocumentTitle('Completing sign-in')
@@ -58,6 +55,7 @@ export default function AuthCallbackPage() {
     const id = params.get('id')
     const email = params.get('email')
     const fullName = params.get('fullName')
+    const refreshToken = params.get('refreshToken')
 
     if (!token || !id || !email) {
       setState({
@@ -75,13 +73,34 @@ export default function AuthCallbackPage() {
       fullName: fullName ?? email.split('@')[0],
     }
 
-    adoptSession(token, user)
+    adoptSession(token, user, refreshToken ?? undefined)
     setState({ phase: 'success', name: user.fullName })
     toast.success('Signed in with Google', `Welcome, ${user.fullName}.`)
 
+    // Popup flow: hand the session to the opener (the page that opened this
+    // window for the Google challenge) so it can adopt the session and show
+    // the dashboard. The message is scoped to this origin, which is where the
+    // popup and its opener both live in this deployment. Failing silently is
+    // fine — the fallback paths below still complete the sign-in.
+    window.opener?.postMessage(
+      {
+        source: 'studybuddy-auth',
+        status: 'success',
+        token,
+        refreshToken,
+        user: { id, email, fullName },
+      },
+      window.location.origin,
+    )
+
     // Brief confirmation, then continue — long enough to read, short enough
-    // not to feel like a stuck screen.
-    const timer = window.setTimeout(() => navigate('/app', { replace: true }), 900)
+    // not to feel like a stuck screen. In a popup we close the window (the
+    // opener owns the dashboard); if the browser refuses script-close, fall
+    // back to routing inside this window.
+    const timer = window.setTimeout(() => {
+      if (window.opener) window.close()
+      navigate('/app', { replace: true })
+    }, 900)
     return () => window.clearTimeout(timer)
   }, [adoptSession, isAuthenticated, navigate, toast])
 
@@ -154,8 +173,8 @@ export default function AuthCallbackPage() {
       </div>
 
       <p className="mt-4 text-[0.75rem] leading-relaxed text-ink-3">
-        Google sign-in requires the API to redirect here with the token. Until that
-        redirect is added, this screen will report that no details were returned.
+        Tokens travel in the URL fragment only, are read once and are immediately
+        removed from the address bar.
       </p>
     </AuthLayout>
   )
